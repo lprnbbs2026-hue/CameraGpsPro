@@ -5,10 +5,12 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaActionSound
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.location.Location
 import android.net.Uri
@@ -78,20 +80,30 @@ import java.util.Locale
 import java.util.TimeZone
 
 class MainActivity : ComponentActivity() {
+    private val shutterSound = MediaActionSound()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        shutterSound.load(MediaActionSound.SHUTTER_CLICK)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    CameraGpsApp()
+                    CameraGpsApp {
+                        shutterSound.play(MediaActionSound.SHUTTER_CLICK)
+                    }
                 }
             }
         }
     }
+
+    override fun onDestroy() {
+        shutterSound.release()
+        super.onDestroy()
+    }
 }
 
 @Composable
-fun CameraGpsApp() {
+fun CameraGpsApp(onShutterClick: () -> Unit = {}) {
     val context = LocalContext.current
     var availableRelease by remember { mutableStateOf<AppRelease?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
@@ -261,6 +273,7 @@ fun CameraGpsApp() {
                         ContextCompat.getMainExecutor(context),
                         object : ImageCapture.OnImageCapturedCallback() {
                             override fun onCaptureSuccess(image: ImageProxy) {
+                                onShutterClick()
                                 try {
                                     val uri = saveGeotaggedPhoto(context, image, location)
                                     statusMessage = if (uri != null) "Foto tersimpan di Galeri" else "Gagal menyimpan foto"
@@ -391,21 +404,67 @@ private fun saveGeotaggedPhoto(context: Context, image: ImageProxy, location: Lo
     val buffer = image.planes[0].buffer
     val bytes = ByteArray(buffer.remaining())
     buffer.get(bytes)
-    var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.copy(Bitmap.Config.ARGB_8888, true)
-        ?: return null
+    val decodedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        ?.copy(Bitmap.Config.ARGB_8888, true) ?: return null
+    val rotationDegrees = image.imageInfo.rotationDegrees
+    val bitmap = if (rotationDegrees == 0) {
+        decodedBitmap
+    } else {
+        val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+        Bitmap.createBitmap(
+            decodedBitmap,
+            0,
+            0,
+            decodedBitmap.width,
+            decodedBitmap.height,
+            matrix,
+            true
+        ).also {
+            if (it !== decodedBitmap) decodedBitmap.recycle()
+        }
+    }
 
     val canvas = Canvas(bitmap)
-    val scale = (bitmap.width / 1080f).coerceAtLeast(0.5f)
-    val barHeight = (170f * scale).toInt().coerceAtLeast(120)
+    val scale = (minOf(bitmap.width, bitmap.height) / 1080f).coerceAtLeast(0.5f)
+    val padding = 24f * scale
+    val horizontalPadding = 18f * scale
+    val verticalPadding = 12f * scale
+    val maximumTextWidth = bitmap.width - (padding * 2) - (horizontalPadding * 2)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.RIGHT
+    }
+    val locationText = locationLabel(location)
+    val timestampText = timeLabel()
+    val locationPaint = Paint(paint).apply {
+        textSize = fittedTextSize(this, locationText, maximumTextWidth, 34f * scale, 18f * scale)
+    }
+    val timestampPaint = Paint(paint).apply {
+        textSize = fittedTextSize(this, timestampText, maximumTextWidth, 28f * scale, 18f * scale)
+    }
+    val right = bitmap.width - padding
+    val timestampBaseline = bitmap.height - padding - timestampPaint.fontMetrics.descent
+    val locationBaseline = timestampBaseline -
+        (timestampPaint.fontMetrics.ascent - timestampPaint.fontMetrics.descent) -
+        (6f * scale)
+    val textLeft = minOf(
+        right - locationPaint.measureText(locationText),
+        right - timestampPaint.measureText(timestampText)
+    )
+    val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(190, 0, 0, 0)
     }
-    canvas.drawRect(0f, (bitmap.height - barHeight).toFloat(), bitmap.width.toFloat(), bitmap.height.toFloat(), paint)
-    paint.color = Color.WHITE
-    paint.textSize = (34f * scale).coerceAtLeast(24f)
-    canvas.drawText(locationLabel(location), (24f * scale), bitmap.height - barHeight * 0.58f, paint)
-    paint.textSize = (28f * scale).coerceAtLeast(20f)
-    canvas.drawText(timeLabel(), (24f * scale), bitmap.height - barHeight * 0.22f, paint)
+    canvas.drawRoundRect(
+        textLeft - horizontalPadding,
+        locationBaseline + locationPaint.fontMetrics.ascent - verticalPadding,
+        right + horizontalPadding,
+        timestampBaseline + timestampPaint.fontMetrics.descent + verticalPadding,
+        12f * scale,
+        12f * scale,
+        backgroundPaint
+    )
+    canvas.drawText(locationText, right, locationBaseline, locationPaint)
+    canvas.drawText(timestampText, right, timestampBaseline, timestampPaint)
 
     val output = ByteArrayOutputStream()
     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) return null
@@ -431,9 +490,22 @@ private fun saveGeotaggedPhoto(context: Context, image: ImageProxy, location: Lo
             ExifInterface.TAG_DATETIME,
             SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(timestamp)
         )
+        exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
         exif.setAttribute(ExifInterface.TAG_SOFTWARE, "CameraGpsPro ${BuildConfig.VERSION_NAME}")
         location?.let(exif::setGpsInfo)
         exif.saveAttributes()
     }
     return uri
+}
+
+private fun fittedTextSize(
+    paint: Paint,
+    text: String,
+    maximumWidth: Float,
+    preferredSize: Float,
+    minimumSize: Float
+): Float {
+    paint.textSize = preferredSize
+    if (paint.measureText(text) <= maximumWidth) return preferredSize
+    return (preferredSize * maximumWidth / paint.measureText(text)).coerceAtLeast(minimumSize)
 }

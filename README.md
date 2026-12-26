@@ -8,6 +8,8 @@ Aplikasi kamera Android native yang menyimpan koordinat GPS, akurasi lokasi, dan
 - Kamera belakang dan depan
 - Pembaruan lokasi akurat dari Google Location Services
 - Overlay koordinat dan waktu pada foto
+- Bunyi klik setelah pengambilan gambar berhasil
+- Watermark koordinat dan waktu di kanan bawah yang mengikuti orientasi foto
 - Metadata GPS dan tanggal pada EXIF
 - Penyimpanan otomatis ke `Pictures/CameraGpsPro`
 - Permintaan izin kamera dan lokasi
