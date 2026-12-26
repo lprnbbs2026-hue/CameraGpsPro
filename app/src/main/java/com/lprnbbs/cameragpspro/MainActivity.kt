@@ -208,7 +208,7 @@ fun CameraGpsApp() {
                                 try {
                                     val uri = saveGeotaggedPhoto(context, image, location)
                                     if (uri != null) {
-                                        shutterSound.play(MediaActionSound.SHUTTER)
+                                        shutterSound.play(MediaActionSound.SHUTTER_CLICK)
                                         statusMessage = "Foto tersimpan di Galeri"
                                     } else {
                                         statusMessage = "Gagal menyimpan foto"
