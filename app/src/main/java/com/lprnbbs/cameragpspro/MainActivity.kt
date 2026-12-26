@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.location.Location
+import android.media.MediaActionSound
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -40,7 +41,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +108,11 @@ fun CameraGpsApp() {
     var statusMessage by remember { mutableStateOf("Siap") }
     var lensFacing by remember { mutableStateOf(CameraSelector.LENS_FACING_BACK) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    val shutterSound = remember { MediaActionSound() }
+
+    DisposableEffect(Unit) {
+        onDispose { shutterSound.release() }
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -144,27 +150,27 @@ fun CameraGpsApp() {
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp, start = 16.dp, end = 16.dp)
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 126.dp)
                 .background(ComposeColor.Black.copy(alpha = 0.68f), RoundedCornerShape(14.dp))
-                .padding(12.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.End
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    Icons.Filled.LocationOn,
-                    contentDescription = null,
-                    tint = ComposeColor(0xFF63D471)
-                )
-                Text(locationLabel(location), color = ComposeColor.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
+            Text(
+                "Koramil 1609-05/Sukasada",
+                color = ComposeColor.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                locationLabel(location),
+                color = ComposeColor.White,
+                fontSize = 13.sp
+            )
             Text(
                 timeLabel(),
                 color = ComposeColor.White.copy(alpha = 0.82f),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(start = 32.dp)
+                fontSize = 12.sp
             )
         }
 
@@ -201,7 +207,12 @@ fun CameraGpsApp() {
                             override fun onCaptureSuccess(image: ImageProxy) {
                                 try {
                                     val uri = saveGeotaggedPhoto(context, image, location)
-                                    statusMessage = if (uri != null) "Foto tersimpan di Galeri" else "Gagal menyimpan foto"
+                                    if (uri != null) {
+                                        shutterSound.play(MediaActionSound.SHUTTER)
+                                        statusMessage = "Foto tersimpan di Galeri"
+                                    } else {
+                                        statusMessage = "Gagal menyimpan foto"
+                                    }
                                 } catch (error: Exception) {
                                     statusMessage = "Gagal: ${error.message ?: "kesalahan kamera"}"
                                 } finally {
@@ -313,10 +324,9 @@ private fun LocationUpdates(enabled: Boolean, onLocation: (Location) -> Unit) {
 
 private fun locationLabel(location: Location?): String {
     if (location == null) return "Mencari lokasi..."
-    val lat = "Lat ${String.format(Locale.US, "%.6f", location.latitude)}"
-    val lon = "Lon ${String.format(Locale.US, "%.6f", location.longitude)}"
-    val accuracy = if (location.accuracy.isFinite()) " | ±${location.accuracy.toInt()}m" else ""
-    return "$lat | $lon$accuracy"
+    val lat = String.format(Locale.US, "%.6f", location.latitude)
+    val lon = String.format(Locale.US, "%.6f", location.longitude)
+    return "$lat, $lon"
 }
 
 private fun timeLabel(): String {
@@ -335,15 +345,18 @@ private fun saveGeotaggedPhoto(context: Context, image: ImageProxy, location: Lo
     val canvas = Canvas(bitmap)
     val scale = (bitmap.width / 1080f).coerceAtLeast(0.5f)
     val barHeight = (170f * scale).toInt().coerceAtLeast(120)
+    val rightPadding = 24f * scale
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(190, 0, 0, 0)
+        textAlign = Paint.Align.RIGHT
     }
     canvas.drawRect(0f, (bitmap.height - barHeight).toFloat(), bitmap.width.toFloat(), bitmap.height.toFloat(), paint)
     paint.color = Color.WHITE
     paint.textSize = (34f * scale).coerceAtLeast(24f)
-    canvas.drawText(locationLabel(location), (24f * scale), bitmap.height - barHeight * 0.58f, paint)
+    canvas.drawText("Koramil 1609-05/Sukasada", bitmap.width - rightPadding, bitmap.height - barHeight * 0.72f, paint)
     paint.textSize = (28f * scale).coerceAtLeast(20f)
-    canvas.drawText(timeLabel(), (24f * scale), bitmap.height - barHeight * 0.22f, paint)
+    canvas.drawText(locationLabel(location), bitmap.width - rightPadding, bitmap.height - barHeight * 0.46f, paint)
+    canvas.drawText(timeLabel(), bitmap.width - rightPadding, bitmap.height - barHeight * 0.20f, paint)
 
     val output = ByteArrayOutputStream()
     if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) return null
