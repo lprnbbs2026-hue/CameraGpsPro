@@ -1,0 +1,377 @@
+package com.lprnbbs.cameragpspro
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.location.Location
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import java.io.ByteArrayOutputStream
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    CameraGpsApp()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CameraGpsApp() {
+    val context = LocalContext.current
+    var cameraGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var locationGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var location by remember { mutableStateOf<Location?>(null) }
+    var statusMessage by remember { mutableStateOf("Siap") }
+    var lensFacing by remember { mutableStateOf(CameraSelector.LENS_FACING_BACK) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> cameraGranted = granted }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> locationGranted = granted }
+
+    LaunchedEffect(Unit) {
+        if (!cameraGranted) {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+        if (!locationGranted) {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+    }
+
+    LocationUpdates(locationGranted) { location = it }
+
+    if (!cameraGranted) {
+        PermissionScreen("Izin kamera diperlukan", "Aktifkan akses kamera untuk mengambil foto.") {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+        return
+    }
+    if (!locationGranted) {
+        PermissionScreen("Izin lokasi diperlukan", "Aktifkan lokasi agar koordinat GPS tersimpan pada foto.") {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        return
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        CameraPreview(lensFacing, { imageCapture = it }, Modifier.fillMaxSize())
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp, start = 16.dp, end = 16.dp)
+                .background(ComposeColor.Black.copy(alpha = 0.68f), RoundedCornerShape(14.dp))
+                .padding(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.LocationOn,
+                    contentDescription = null,
+                    tint = ComposeColor(0xFF63D471)
+                )
+                Text(locationLabel(location), color = ComposeColor.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+            Text(
+                timeLabel(),
+                color = ComposeColor.White.copy(alpha = 0.82f),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 32.dp)
+            )
+        }
+
+        Text(
+            statusMessage,
+            color = ComposeColor.White,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 126.dp)
+                .background(ComposeColor.Black.copy(alpha = 0.72f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 34.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(modifier = Modifier.size(48.dp))
+
+            Button(
+                onClick = {
+                    val capture = imageCapture
+                    if (capture == null) {
+                        statusMessage = "Kamera belum siap"
+                        return@Button
+                    }
+                    capture.takePicture(
+                        ContextCompat.getMainExecutor(context),
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                try {
+                                    val uri = saveGeotaggedPhoto(context, image, location)
+                                    statusMessage = if (uri != null) "Foto tersimpan di Galeri" else "Gagal menyimpan foto"
+                                } catch (error: Exception) {
+                                    statusMessage = "Gagal: ${error.message ?: "kesalahan kamera"}"
+                                } finally {
+                                    image.close()
+                                }
+                            }
+
+                            override fun onError(exception: ImageCaptureException) {
+                                statusMessage = "Gagal mengambil foto"
+                            }
+                        }
+                    )
+                },
+                modifier = Modifier.size(72.dp),
+                shape = CircleShape
+            ) {
+                Icon(Icons.Filled.CameraAlt, contentDescription = "Ambil foto", modifier = Modifier.size(34.dp))
+            }
+
+            FilledTonalIconButton(
+                onClick = {
+                    lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                        CameraSelector.LENS_FACING_FRONT
+                    } else {
+                        CameraSelector.LENS_FACING_BACK
+                    }
+                },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Balik kamera")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraPreview(lensFacing: Int, onCaptureReady: (ImageCapture) -> Unit, modifier: Modifier) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    AndroidView(
+        factory = { viewContext ->
+            PreviewView(viewContext).apply {
+                implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+            }
+        },
+        update = { previewView ->
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                val provider = future.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+                val capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setTargetRotation(previewView.display?.rotation ?: 0)
+                    .build()
+                try {
+                    provider.unbindAll()
+                    provider.bindToLifecycle(
+                        lifecycleOwner,
+                        CameraSelector.Builder().requireLensFacing(lensFacing).build(),
+                        preview,
+                        capture
+                    )
+                } catch (_: Exception) {
+                    // Camera remains unavailable until a valid device camera is exposed.
+                }
+                onCaptureReady(capture)
+            }, ContextCompat.getMainExecutor(context))
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PermissionScreen(title: String, text: String, onAction: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(text)
+        Spacer(modifier = Modifier.height(24.dp))
+        Button(onClick = onAction) { Text("Izinkan") }
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun LocationUpdates(enabled: Boolean, onLocation: (Location) -> Unit) {
+    val context = LocalContext.current
+    LaunchedEffect(enabled) {
+        if (!enabled) return@LaunchedEffect
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        client.lastLocation.addOnSuccessListener { it?.let(onLocation) }
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
+            .setMinUpdateIntervalMillis(1500L)
+            .build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                result.lastLocation?.let(onLocation)
+            }
+        }
+        client.requestLocationUpdates(request, callback, android.os.Looper.getMainLooper())
+    }
+}
+
+private fun locationLabel(location: Location?): String {
+    if (location == null) return "Mencari lokasi..."
+    val lat = "Lat ${String.format(Locale.US, "%.6f", location.latitude)}"
+    val lon = "Lon ${String.format(Locale.US, "%.6f", location.longitude)}"
+    val accuracy = if (location.accuracy.isFinite()) " | ±${location.accuracy.toInt()}m" else ""
+    return "$lat | $lon$accuracy"
+}
+
+private fun timeLabel(): String {
+    val formatter = SimpleDateFormat("dd MMM yyyy HH:mm:ss", Locale("id", "ID"))
+    formatter.timeZone = TimeZone.getDefault()
+    return formatter.format(System.currentTimeMillis())
+}
+
+private fun saveGeotaggedPhoto(context: Context, image: ImageProxy, location: Location?): Uri? {
+    val buffer = image.planes[0].buffer
+    val bytes = ByteArray(buffer.remaining())
+    buffer.get(bytes)
+    var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.copy(Bitmap.Config.ARGB_8888, true)
+        ?: return null
+
+    val canvas = Canvas(bitmap)
+    val scale = (bitmap.width / 1080f).coerceAtLeast(0.5f)
+    val barHeight = (170f * scale).toInt().coerceAtLeast(120)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(190, 0, 0, 0)
+    }
+    canvas.drawRect(0f, (bitmap.height - barHeight).toFloat(), bitmap.width.toFloat(), bitmap.height.toFloat(), paint)
+    paint.color = Color.WHITE
+    paint.textSize = (34f * scale).coerceAtLeast(24f)
+    canvas.drawText(locationLabel(location), (24f * scale), bitmap.height - barHeight * 0.58f, paint)
+    paint.textSize = (28f * scale).coerceAtLeast(20f)
+    canvas.drawText(timeLabel(), (24f * scale), bitmap.height - barHeight * 0.22f, paint)
+
+    val output = ByteArrayOutputStream()
+    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)) return null
+    val jpegBytes = output.toByteArray()
+    bitmap.recycle()
+
+    val timestamp = System.currentTimeMillis()
+    val name = "CAMGPS_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(timestamp)}"
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "$name.jpg")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CameraGpsPro")
+        put(MediaStore.Images.Media.DATE_ADDED, timestamp / 1000)
+        put(MediaStore.Images.Media.DATE_MODIFIED, timestamp / 1000)
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+    resolver.openOutputStream(uri)?.use { it.write(jpegBytes) } ?: return null
+
+    resolver.openFileDescriptor(uri, "rw")?.use { parcel ->
+        val exif = ExifInterface(parcel.fileDescriptor)
+        exif.setAttribute(
+            ExifInterface.TAG_DATETIME,
+            SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(timestamp)
+        )
+        exif.setAttribute(ExifInterface.TAG_SOFTWARE, "CameraGpsPro 1.0.0")
+        location?.let(exif::setGpsInfo)
+        exif.saveAttributes()
+    }
+    return uri
+}
