@@ -48,6 +48,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +93,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CameraGpsApp() {
     val context = LocalContext.current
+    var availableRelease by remember { mutableStateOf<AppRelease?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
     var cameraGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -116,6 +121,9 @@ fun CameraGpsApp() {
     ) { granted -> locationGranted = granted }
 
     LaunchedEffect(Unit) {
+        AppUpdater.checkForUpdate(context) { release ->
+            availableRelease = release
+        }
         if (!cameraGranted) {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -137,6 +145,60 @@ fun CameraGpsApp() {
             locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         return
+    }
+
+    availableRelease?.let { release ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDownloadingUpdate) availableRelease = null
+            },
+            title = { Text("Pembaruan tersedia") },
+            text = {
+                Column {
+                    Text("Versi ${release.versionName} sudah tersedia.")
+                    if (release.notes.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(release.notes.take(500))
+                    }
+                    updateMessage?.let { message ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(message)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDownloadingUpdate,
+                    onClick = {
+                        isDownloadingUpdate = true
+                        updateMessage = "Mengunduh pembaruan..."
+                        AppUpdater.downloadAndInstall(context, release) { started ->
+                            isDownloadingUpdate = false
+                            when (started) {
+                                UpdateInstallResult.INSTALLER_OPENED -> availableRelease = null
+                                UpdateInstallResult.PERMISSION_REQUIRED -> {
+                                    updateMessage =
+                                        "Izinkan pemasangan aplikasi dari sumber ini, lalu kembali dan ketuk Perbarui."
+                                }
+                                UpdateInstallResult.FAILED -> {
+                                    updateMessage = "Gagal mengunduh atau membuka installer."
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isDownloadingUpdate) "Mengunduh..." else "Perbarui sekarang")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDownloadingUpdate,
+                    onClick = { availableRelease = null }
+                ) {
+                    Text("Nanti")
+                }
+            }
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -369,7 +431,7 @@ private fun saveGeotaggedPhoto(context: Context, image: ImageProxy, location: Lo
             ExifInterface.TAG_DATETIME,
             SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(timestamp)
         )
-        exif.setAttribute(ExifInterface.TAG_SOFTWARE, "CameraGpsPro 1.0.0")
+        exif.setAttribute(ExifInterface.TAG_SOFTWARE, "CameraGpsPro ${BuildConfig.VERSION_NAME}")
         location?.let(exif::setGpsInfo)
         exif.saveAttributes()
     }

@@ -8,12 +8,39 @@ android {
     namespace = "com.lprnbbs.cameragpspro"
     compileSdk = 35
 
+    val releaseVersionName = providers.gradleProperty("versionName")
+        .orElse(providers.environmentVariable("VERSION_NAME"))
+        .orNull?.removePrefix("v") ?: "1.0.0"
+    val releaseVersionCode = providers.gradleProperty("versionCode")
+        .orElse(providers.environmentVariable("VERSION_CODE"))
+        .orNull?.toIntOrNull() ?: 1
+
+    signingConfigs {
+        val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+        val keystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+        val keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+        val keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+        if (
+            keystorePath != null &&
+            keystorePassword != null &&
+            keyAlias != null &&
+            keyPassword != null
+        ) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.lprnbbs.cameragpspro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -22,6 +49,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
